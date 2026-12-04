@@ -412,6 +412,18 @@ namespace plume {
                 lastScissors.clear();
                 lastPushConstants.clear();
             }
+
+            // A quad clear binds its own pipeline, depth state, cull mode, bias, viewport and scissor, so the next draw must bind its own again.
+            void forgetClearBoundState() {
+                lastPipelineState = nullptr;
+                lastDepthStencilState = nullptr;
+                lastCullMode = MTL::CullModeNone;
+                lastDepthBias = 0.0f;
+                lastDepthBiasClamp = 0.0f;
+                lastSlopeScaledDepthBias = 0.0f;
+                lastViewports.clear();
+                lastScissors.clear();
+            }
         } stateCache;
 
         MTL::PrimitiveType currentPrimitiveType = MTL::PrimitiveTypeTriangle;

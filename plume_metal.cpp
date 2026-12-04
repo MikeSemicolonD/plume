@@ -1195,9 +1195,8 @@ namespace plume {
 
         // Create texture with configured descriptor and alignment
         MTL::TextureDescriptor *descriptor = MTL::TextureDescriptor::textureBufferDescriptor(pixelFormat, width, options, usage);
+        // textureBufferDescriptor is autoreleased, so it is not released here.
         this->texture = buffer->mtl->newTexture(descriptor, 0, bytesPerRow);
-
-        descriptor->release();
     }
 
     MetalBufferFormattedView::~MetalBufferFormattedView() {
@@ -1319,7 +1318,8 @@ namespace plume {
         assert(format == RenderShaderFormat::METAL);
 
         this->format = format;
-        this->functionName = (entryPointName != nullptr) ? NS::String::string(entryPointName, NS::UTF8StringEncoding) : MTLSTR("");
+        // NS::String::string is autoreleased and ~MetalShader releases it, so retain it here (a double free at quit otherwise).
+        this->functionName = ((entryPointName != nullptr) ? NS::String::string(entryPointName, NS::UTF8StringEncoding) : MTLSTR(""))->retain();
 
         NS::Error *error = nullptr;
         const dispatch_data_t dispatchData = dispatch_data_create(data, size, dispatch_get_main_queue(), ^{});
@@ -1343,7 +1343,7 @@ namespace plume {
         if (debugName) {
             debugName->release();
         }
-        debugName = NS::String::string(name.c_str(), NS::UTF8StringEncoding);
+        debugName = NS::String::string(name.c_str(), NS::UTF8StringEncoding)->retain();
         library->setLabel(debugName);
     }
 
@@ -2209,8 +2209,12 @@ namespace plume {
     void MetalQueryPool::queryResults() {
         NS::AutoreleasePool *releasePool = NS::AutoreleasePool::alloc()->init();
 
-        const NS::Data* data = sampleBuffer->resolveCounterRange(NS::Range(0, results.size()));
-        std::memcpy(results.data(), data->mutableBytes(), results.size() * sizeof(uint64_t));
+        // macOS 11 can return an immutable NSData, which has no mutableBytes.
+        const CFDataRef data = reinterpret_cast<CFDataRef>(sampleBuffer->resolveCounterRange(NS::Range(0, results.size())));
+        std::fill(results.begin(), results.end(), 0);
+        if (data != nullptr) {
+            std::memcpy(results.data(), CFDataGetBytePtr(data), std::min(size_t(CFDataGetLength(data)), results.size() * sizeof(uint64_t)));
+        }
 
         releasePool->release();
     }
@@ -2252,7 +2256,8 @@ namespace plume {
     void MetalCommandList::begin() {
         assert(mtl == nullptr);
         startedEncoding = false;
-        mtl = queue->mtl->commandBufferWithUnretainedReferences();
+        // Autoreleased, and commit() releases it; this thread's pool only drains at exit, where the extra release crashed.
+        mtl = queue->mtl->commandBufferWithUnretainedReferences()->retain();
         mtl->setLabel(MTLSTR("RT64 Command List"));
 
         // Reset fence waits and updates for new command list.
@@ -2752,7 +2757,30 @@ namespace plume {
             return;
         }
 
+#if defined(__x86_64__)
+        // Intel Mac drivers skip a pass that only clears through its load actions and draws nothing, so clear again with quads inside it.
+        const auto clears = pendingClears;
         checkActiveRenderEncoder();
+
+        const RenderRect full(0, 0, int32_t(targetFramebuffer->width), int32_t(targetFramebuffer->height));
+        const uint32_t colorCount = uint32_t(targetFramebuffer->colorAttachments.size());
+        for (uint32_t i = 0; i < colorCount; i++) {
+            if (clears.initialAction[i] == MTL::LoadActionClear) {
+                clearColor(i, clears.clearValues[i].color, &full, 1);
+            }
+        }
+
+        if (targetFramebuffer->depthAttachment.format != RenderFormat::UNKNOWN) {
+            const bool depth = clears.initialAction[colorCount] == MTL::LoadActionClear;
+            const bool stencil = RenderFormatIsStencil(targetFramebuffer->depthAttachment.format) && (clears.initialAction[colorCount + 1] == MTL::LoadActionClear);
+            if (depth || stencil) {
+                clearDepthStencil(depth, stencil, clears.clearValues[colorCount].depth, uint32_t(clears.clearValues[colorCount + 1].stencil), &full, 1);
+            }
+        }
+#else
+        checkActiveRenderEncoder();
+#endif
+
         endActiveRenderEncoder();
     }
 
@@ -2843,6 +2871,7 @@ namespace plume {
 
         // Restore previous state if we had one
         stateCache = previousCache;
+        stateCache.forgetClearBoundState();
         dirtyGraphicsState.setAll();
 
         pool->release();
@@ -2945,6 +2974,7 @@ namespace plume {
 
             // Restore previous state if we had one
             stateCache = previousCache;
+            stateCache.forgetClearBoundState();
             dirtyGraphicsState.setAll();
 
             pool->release();
@@ -3549,7 +3579,7 @@ namespace plume {
         activeType = EncoderType::Blit;
 
         if (activeBlitEncoder == nullptr) {
-            activeBlitEncoder = mtl->blitCommandEncoder(device->sharedBlitDescriptor);
+            activeBlitEncoder = mtl->blitCommandEncoder(device->sharedBlitDescriptor)->retain();
             activeBlitEncoder->setLabel(MTLSTR("Copy Blit Encoder"));
 
             startedEncoding = true;
@@ -3575,7 +3605,7 @@ namespace plume {
         activeType = EncoderType::Resolve;
 
         if (activeResolveComputeEncoder == nullptr) {
-            activeResolveComputeEncoder = mtl->computeCommandEncoder(MTL::DispatchTypeConcurrent);
+            activeResolveComputeEncoder = mtl->computeCommandEncoder(MTL::DispatchTypeConcurrent)->retain();
             activeResolveComputeEncoder->setLabel(MTLSTR("Resolve Texture Encoder"));
             activeResolveComputeEncoder->setComputePipelineState(device->resolveTexturePipelineState);
 
@@ -3784,7 +3814,8 @@ namespace plume {
             MTL::Device *device = (MTL::Device *)devices->object(i);
             const NS::String *preferredDeviceNameNS = NS::String::string(preferredDeviceName.c_str(), NS::UTF8StringEncoding);
             if (device->name()->isEqualToString(preferredDeviceNameNS)) {
-                preferredDevice = device;
+                // The array owns this device, and ~MetalDevice releases mtl.
+                preferredDevice = device->retain();
                 break;
             }
         }
@@ -3835,7 +3866,8 @@ namespace plume {
         supportsResidencySets = false;
 #endif
 
-        useArgumentBuffersTier2 = mtl->argumentBuffersSupport() == MTL::ArgumentBuffersTier2;
+        // The Tier 2 path calls gpuResourceID, which exists only from macOS 13.
+        useArgumentBuffersTier2 = osVersion.majorVersion >= 13 && mtl->argumentBuffersSupport() == MTL::ArgumentBuffersTier2;
         useDirectBufferAddresses = useArgumentBuffersTier2 && mtl->supportsFamily(MTL::GPUFamilyMetal3);
 
         nullBuffer = createBuffer(RenderBufferDesc::DefaultBuffer(16, RenderBufferFlag::VERTEX));
