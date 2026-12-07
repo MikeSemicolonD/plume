@@ -906,7 +906,7 @@ namespace plume {
 
         if (desc.pixelShader != nullptr) {
             // Pixel shader UAVs share slots with render targets.
-            if (!device->translateShader(desc.pixelShader, desc.specConstants, desc.specConstantsCount, desc.renderTargetCount, pixel, stage)) {
+            if (!device->translateShader(desc.pixelShader, desc.specConstants, desc.specConstantsCount, desc.renderTargetCount, pixel, stage, uint32_t(desc.multisampling.sampleCount))) {
                 return;
             }
 
@@ -2293,6 +2293,11 @@ namespace plume {
     }
 
     std::unique_ptr<RenderPipeline> D3D11Device::createComputePipeline(const RenderComputePipelineDesc &desc) {
+        // Feature level 10_x has no usable compute (cs_4_0 lacks typed UAVs and interlocked ops), so callers get no pipeline.
+        if (!capabilities.computeShaders) {
+            return nullptr;
+        }
+
         std::unique_ptr<D3D11ComputePipeline> pipeline = std::make_unique<D3D11ComputePipeline>(this, desc);
         if (!pipeline->valid) {
             fprintf(stderr, "[plume-d3d11] Compute pipeline creation failed.\n");
@@ -2516,6 +2521,17 @@ namespace plume {
         }
     }
 
+    // SM 4 needs the sample count in Texture2DMS<T, N>, which SPIRV-Cross leaves out.
+    static void sizeMultisampledTextures(std::string &hlsl, uint32_t sampleCount) {
+        static const std::string type = "Texture2DMS<";
+        for (size_t pos = hlsl.find(type); pos != std::string::npos; pos = hlsl.find(type, pos + 1)) {
+            const size_t close = hlsl.find('>', pos);
+            if ((close != std::string::npos) && (hlsl.find(',', pos) > close)) {
+                hlsl.insert(close, ", " + std::to_string(sampleCount));
+            }
+        }
+    }
+
     // SM 4 graphics shaders can't read raw buffers, so read-only storage buffers become Buffer<uint> (bound as R32_UINT views) with word-indexed loads.
     static void useTypedBufferLoads(std::string &hlsl) {
         static const std::string declaration = "\nByteAddressBuffer ";
@@ -2552,7 +2568,7 @@ namespace plume {
         }
     }
 
-    bool D3D11Device::translateShader(const RenderShader *shader, const RenderSpecConstant *specConstants, uint32_t specConstantsCount, uint32_t uavBase, D3D11StageProgram &program, uint32_t &stage) {
+    bool D3D11Device::translateShader(const RenderShader *shader, const RenderSpecConstant *specConstants, uint32_t specConstantsCount, uint32_t uavBase, D3D11StageProgram &program, uint32_t &stage, uint32_t sampleCount) {
         const D3D11Shader *interfaceShader = static_cast<const D3D11Shader *>(shader);
         if (interfaceShader == nullptr) {
             return false;
@@ -2564,6 +2580,7 @@ namespace plume {
         uint64_t hash = 0xCBF29CE484222325ULL;
         if (shaderModel != 50) {
             hash = hashBytes(hash, &shaderModel, sizeof(shaderModel));
+            hash = hashBytes(hash, &sampleCount, sizeof(sampleCount));
         }
 
         hash = hashBytes(hash, interfaceShader->spirv.data(), interfaceShader->spirv.size() * sizeof(uint32_t));
@@ -2722,6 +2739,7 @@ namespace plume {
             movePositionFirst(hlsl, (model == spv::ExecutionModelFragment) ? "struct SPIRV_Cross_Input" : "struct SPIRV_Cross_Output");
             if ((shaderModel < 50) && (model != spv::ExecutionModelGLCompute)) {
                 useTypedBufferLoads(hlsl);
+                sizeMultisampledTextures(hlsl, sampleCount);
             }
             static const char *dumpDirectory = std::getenv("PLUME_D3D11_DUMP_HLSL");
             if (dumpDirectory != nullptr) {

@@ -430,7 +430,7 @@ namespace plume {
         bool beginCapture() override;
         bool endCapture() override;
         void printDebugMessages();
-        bool translateShader(const RenderShader *shader, const RenderSpecConstant *specConstants, uint32_t specConstantsCount, uint32_t uavBase, D3D11StageProgram &program, uint32_t &stage);
+        bool translateShader(const RenderShader *shader, const RenderSpecConstant *specConstants, uint32_t specConstantsCount, uint32_t uavBase, D3D11StageProgram &program, uint32_t &stage, uint32_t sampleCount = 1);
     };
 
     struct D3D11Interface : RenderInterface {
