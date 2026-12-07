@@ -10,6 +10,7 @@
 #include <unordered_set>
 #include <thread>
 #include <chrono>
+#include <algorithm>
 #include <string>
 #include <vector>
 #include <atomic>
@@ -3703,6 +3704,7 @@ namespace plume {
         HRESULT res;
         UINT adapterIndex = 0;
         IDXGIAdapter1 *adapterOption = nullptr;
+        std::vector<std::string> loggedAdapters;
         while (renderInterface->dxgiFactory->EnumAdapters1(adapterIndex++, &adapterOption) != DXGI_ERROR_NOT_FOUND) {
             DXGI_ADAPTER_DESC1 adapterDesc;
             adapterOption->GetDesc1(&adapterDesc);
@@ -3716,6 +3718,7 @@ namespace plume {
             ID3D12Device8 *deviceOption = nullptr;
             res = D3D12CreateDevice(adapterOption, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&deviceOption));
             if (FAILED(res)) {
+                fprintf(stderr, "[gfx] D3D12 GPU \"%s\": no D3D12 device (0x%08lX)\n", Utf16ToUtf8(adapterDesc.Description).c_str(), static_cast<unsigned long>(res));
                 adapterOption->Release();
                 continue;
             }
@@ -3792,6 +3795,12 @@ namespace plume {
 
             // Pick this adapter and device if it has better feature support than the current one.
             std::string deviceName = Utf16ToUtf8(adapterDesc.Description);
+            // DXGI can list one GPU more than once.
+            const std::string adapterKey = deviceName + "/" + std::to_string(adapterDesc.DedicatedVideoMemory);
+            if (std::find(loggedAdapters.begin(), loggedAdapters.end(), adapterKey) == loggedAdapters.end()) {
+                loggedAdapters.push_back(adapterKey);
+                fprintf(stderr, "[gfx] D3D12 GPU \"%s\": %llu MB dedicated, %s\n", deviceName.c_str(), static_cast<unsigned long long>(adapterDesc.DedicatedVideoMemory >> 20), uma ? "integrated" : "discrete");
+            }
             bool preferOverNothing = (adapter == nullptr) || (d3d == nullptr);
             bool preferVideoMemory = adapterDesc.DedicatedVideoMemory > description.dedicatedVideoMemory;
             bool preferUserChoice = preferredDeviceName == deviceName;

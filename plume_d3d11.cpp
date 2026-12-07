@@ -2191,6 +2191,7 @@ namespace plume {
             }
 
             const std::string deviceName = Utf16ToUtf8(adapterDesc.Description);
+            fprintf(stderr, "[gfx] D3D11 GPU \"%s\": %llu MB dedicated\n", deviceName.c_str(), static_cast<unsigned long long>(adapterDesc.DedicatedVideoMemory >> 20));
             const bool preferUserChoice = (preferredDeviceName == deviceName);
             const bool preferOption = (adapter == nullptr) || (adapterDesc.DedicatedVideoMemory > description.dedicatedVideoMemory) || preferUserChoice;
             if (!preferOption) {

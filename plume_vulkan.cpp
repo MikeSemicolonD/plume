@@ -4005,6 +4005,17 @@ namespace plume {
             }
 
             std::string deviceName(deviceProperties.deviceName);
+            VkPhysicalDeviceMemoryProperties memoryProperties;
+            vkGetPhysicalDeviceMemoryProperties(physicalDevices[i], &memoryProperties);
+            VkDeviceSize localMemory = 0;
+            for (uint32_t h = 0; h < memoryProperties.memoryHeapCount; h++) {
+                if (memoryProperties.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) {
+                    localMemory = std::max(localMemory, memoryProperties.memoryHeaps[h].size);
+                }
+            }
+
+            const char *deviceTypeNames[] = { "other", "integrated", "discrete", "virtual", "cpu" };
+            fprintf(stderr, "[gfx] Vulkan GPU \"%s\": %llu MB device-local, %s\n", deviceName.c_str(), static_cast<unsigned long long>(localMemory >> 20), deviceTypeNames[deviceTypeIndex]);
             uint32_t deviceTypeScore = deviceTypeScoreTable[deviceTypeIndex];
             bool preferDeviceTypeScore = (deviceTypeScore > currentDeviceTypeScore);
             bool preferUserChoice = preferredDeviceName == deviceName;
