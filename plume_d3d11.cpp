@@ -63,6 +63,7 @@ namespace plume {
         case RenderFormat::R32G32B32_UINT: return DXGI_FORMAT_R32G32B32_UINT;
         case RenderFormat::R32G32B32_SINT: return DXGI_FORMAT_R32G32B32_SINT;
         case RenderFormat::R16G16B16A16_TYPELESS: return DXGI_FORMAT_R16G16B16A16_TYPELESS;
+        case RenderFormat::R10G10B10A2_UNORM: return DXGI_FORMAT_R10G10B10A2_UNORM;
         case RenderFormat::R16G16B16A16_FLOAT: return DXGI_FORMAT_R16G16B16A16_FLOAT;
         case RenderFormat::R16G16B16A16_UNORM: return DXGI_FORMAT_R16G16B16A16_UNORM;
         case RenderFormat::R16G16B16A16_UINT: return DXGI_FORMAT_R16G16B16A16_UINT;
@@ -1921,10 +1922,7 @@ namespace plume {
         this->device = device;
         this->desc = desc;
         sdrFormat = desc.format;
-        if (desc.colorSpace == RenderSwapChainColorSpace::SCRGB) {
-            this->desc.format = RenderFormat::R16G16B16A16_FLOAT;
-        }
-
+        this->desc.format = RenderSwapChainColorSpaceFormat(desc.colorSpace, sdrFormat);
         nativeFormat = toDXGI(this->desc.format);
         getWindowSize(width, height);
 
@@ -1966,7 +1964,7 @@ namespace plume {
             waitableObject = swapChain2->GetFrameLatencyWaitableObject();
         }
 
-        applyColorSpace();
+        resizeForColorSpace(0);
         textures.resize(desc.textureCount);
         for (uint32_t i = 0; i < desc.textureCount; i++) {
             textures[i] = std::make_unique<D3D11Texture>();
@@ -2017,12 +2015,11 @@ namespace plume {
 
         device->immediateContext->ClearState();
         device->immediateContext->Flush();
-        // A buffer count of 0 keeps the current one. Every texture index aliases buffer 0, so the index count stays. The format is the one setColorSpace picked.
-        HRESULT res = d3d->ResizeBuffers(pendingTextureCount, 0, 0, nativeFormat, swapChainFlags);
+        // A buffer count of 0 keeps the current one. Every texture index aliases buffer 0, so the index count stays.
+        const bool resized = resizeForColorSpace(pendingTextureCount);
         pendingTextureCount = 0;
-        if (FAILED(res)) {
+        if (!resized) {
             // Keep presenting at the old size rather than leaving the textures empty.
-            fprintf(stderr, "[plume-d3d11] ResizeBuffers failed with error code 0x%lX.\n", res);
             DXGI_SWAP_CHAIN_DESC1 currentDesc;
             d3d->GetDesc1(&currentDesc);
             width = currentDesc.Width;
@@ -2031,53 +2028,91 @@ namespace plume {
             return false;
         }
 
-        applyColorSpace();
         setTextures();
         return true;
     }
 
-    // Sets scRGB on the swap chain when asked for and supported, else turns it back into the SDR format. Called after creation and after every ResizeBuffers, which can reset it.
-    void D3D11SwapChain::applyColorSpace() {
+    static DXGI_COLOR_SPACE_TYPE toDXGIColorSpace(RenderSwapChainColorSpace colorSpace) {
+        switch (colorSpace) {
+        case RenderSwapChainColorSpace::SCRGB:
+            return DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709;
+        case RenderSwapChainColorSpace::HDR10:
+            return DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+        default:
+            return DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+        }
+    }
+
+    // Resizes the buffers to each colour space's format in RenderSwapChainColorSpaceTry order and keeps the first one the swap chain can present. The textures must be released.
+    bool D3D11SwapChain::resizeForColorSpace(UINT bufferCount) {
         D3D11Ptr<IDXGISwapChain3> swapChain3;
         const bool hasSwapChain3 = SUCCEEDED(d3d.As(&swapChain3));
-        if (desc.colorSpace != RenderSwapChainColorSpace::SCRGB) {
-            if (hasSwapChain3 && (colorSpace != RenderSwapChainColorSpace::SRGB)) {
-                swapChain3->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
-                colorSpace = RenderSwapChainColorSpace::SRGB;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            const RenderSwapChainColorSpace space = RenderSwapChainColorSpaceTry(hasSwapChain3 ? desc.colorSpace : RenderSwapChainColorSpace::SRGB, attempt);
+            const RenderFormat format = RenderSwapChainColorSpaceFormat(space, sdrFormat);
+            const HRESULT res = d3d->ResizeBuffers(bufferCount, 0, 0, toDXGI(format), swapChainFlags);
+            if (FAILED(res)) {
+                fprintf(stderr, "[plume-d3d11] ResizeBuffers failed with error code 0x%lX.\n", res);
+                if (space == RenderSwapChainColorSpace::SRGB) {
+                    return false;
+                }
+
+                continue;
             }
 
-            return;
+            UINT support = 0;
+            const DXGI_COLOR_SPACE_TYPE dxgiSpace = toDXGIColorSpace(space);
+            if (space != RenderSwapChainColorSpace::SRGB) {
+                const bool presentable = SUCCEEDED(swapChain3->CheckColorSpaceSupport(dxgiSpace, &support)) && (support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT);
+                if (!presentable || FAILED(swapChain3->SetColorSpace1(dxgiSpace))) {
+                    continue;
+                }
+            }
+            else if (hasSwapChain3) {
+                swapChain3->SetColorSpace1(dxgiSpace);
+            }
+
+            if ((space != desc.colorSpace) && (desc.colorSpace != RenderSwapChainColorSpace::SRGB)) {
+                fprintf(stderr, "[plume] HDR colour space %d unavailable, using %d\n", int(desc.colorSpace), int(space));
+            }
+
+            colorSpace = space;
+            desc.format = format;
+            nativeFormat = toDXGI(format);
+            for (std::unique_ptr<D3D11Texture> &texture : textures) {
+                texture->desc.format = desc.format;
+                texture->resourceFormat = nativeFormat;
+            }
+
+            return true;
         }
 
-        UINT support = 0;
-        const DXGI_COLOR_SPACE_TYPE space = DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709;
-        if (hasSwapChain3 && SUCCEEDED(swapChain3->CheckColorSpaceSupport(space, &support)) && (support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT) && SUCCEEDED(swapChain3->SetColorSpace1(space))) {
-            colorSpace = RenderSwapChainColorSpace::SCRGB;
-            return;
-        }
-
-        fprintf(stderr, "[plume] HDR colour space unavailable, using SDR\n");
-        setColorSpace(RenderSwapChainColorSpace::SRGB);
-        if (hasSwapChain3) {
-            swapChain3->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
-        }
-
-        colorSpace = RenderSwapChainColorSpace::SRGB;
-        d3d->ResizeBuffers(0, 0, 0, nativeFormat, swapChainFlags);
+        return false;
     }
 
     void D3D11SwapChain::setColorSpace(RenderSwapChainColorSpace colorSpace) {
         desc.colorSpace = colorSpace;
-        desc.format = (colorSpace == RenderSwapChainColorSpace::SCRGB) ? RenderFormat::R16G16B16A16_FLOAT : sdrFormat;
-        nativeFormat = toDXGI(desc.format);
-        for (std::unique_ptr<D3D11Texture> &texture : textures) {
-            texture->desc.format = desc.format;
-            texture->resourceFormat = nativeFormat;
-        }
     }
 
     RenderSwapChainColorSpace D3D11SwapChain::getColorSpace() const {
         return colorSpace;
+    }
+
+    uint32_t D3D11SwapChain::getOfferedColorSpaces() const {
+        D3D11Ptr<IDXGISwapChain3> swapChain3;
+        uint32_t offered = 0;
+        if (FAILED(d3d.As(&swapChain3))) {
+            return 0;
+        }
+
+        for (const RenderSwapChainColorSpace space : { RenderSwapChainColorSpace::SCRGB, RenderSwapChainColorSpace::HDR10 }) {
+            UINT support = 0;
+            if (SUCCEEDED(swapChain3->CheckColorSpaceSupport(toDXGIColorSpace(space), &support)) && (support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT)) {
+                offered |= 1u << uint32_t(space);
+            }
+        }
+
+        return offered;
     }
 
     bool D3D11SwapChain::needsResize() const {

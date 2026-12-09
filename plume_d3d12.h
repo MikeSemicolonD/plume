@@ -134,7 +134,8 @@ namespace plume {
         void setTextureCount(uint32_t textureCount) override;
         void setColorSpace(RenderSwapChainColorSpace colorSpace) override;
         RenderSwapChainColorSpace getColorSpace() const override;
-        void applyColorSpace();
+        uint32_t getOfferedColorSpaces() const override;
+        bool resizeForColorSpace(UINT bufferCount);
         void getWindowSize(uint32_t &dstWidth, uint32_t &dstHeight) const;
         void initTextures();
         void setTextures();

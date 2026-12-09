@@ -160,6 +160,7 @@ namespace plume {
         BC7_TYPELESS,
         BC7_UNORM,
         BC7_UNORM_SRGB,
+        R10G10B10A2_UNORM,
         MAX
     };
 
@@ -540,6 +541,7 @@ namespace plume {
         case RenderFormat::R8G8B8A8_SNORM:
         case RenderFormat::R8G8B8A8_SINT:
         case RenderFormat::B8G8R8A8_UNORM:
+        case RenderFormat::R10G10B10A2_UNORM:
         case RenderFormat::R16G16_TYPELESS:
         case RenderFormat::R16G16_FLOAT:
         case RenderFormat::R16G16_UNORM:
@@ -623,6 +625,7 @@ namespace plume {
         case RenderFormat::R8G8B8A8_SNORM:
         case RenderFormat::R8G8B8A8_SINT:
         case RenderFormat::B8G8R8A8_UNORM:
+        case RenderFormat::R10G10B10A2_UNORM:
         case RenderFormat::R16G16_TYPELESS:
         case RenderFormat::R16G16_FLOAT:
         case RenderFormat::R16G16_UNORM:
@@ -1139,11 +1142,35 @@ namespace plume {
         bool allowOnlyBuffers = false;
     };
 
-    // SCRGB: linear R16G16B16A16_FLOAT with Rec.709 primaries, 1.0 = 80 nits. The swap chain falls back to SRGB and its format when the display path refuses it.
+    // SCRGB: linear R16G16B16A16_FLOAT with Rec.709 primaries, 1.0 = 80 nits. HDR10: R10G10B10A2_UNORM, PQ (ST 2084) with Rec.2020 primaries.
+    // A swap chain asked for one takes it, else the other HDR space, else SRGB with the desc's format.
     enum class RenderSwapChainColorSpace {
         SRGB,
-        SCRGB
+        SCRGB,
+        HDR10
     };
+
+    // The swap chain format for a colour space; SRGB keeps the desc's own.
+    constexpr RenderFormat RenderSwapChainColorSpaceFormat(RenderSwapChainColorSpace colorSpace, RenderFormat sdrFormat) {
+        if (colorSpace == RenderSwapChainColorSpace::SCRGB) {
+            return RenderFormat::R16G16B16A16_FLOAT;
+        }
+
+        return (colorSpace == RenderSwapChainColorSpace::HDR10) ? RenderFormat::R10G10B10A2_UNORM : sdrFormat;
+    }
+
+    // The attempt-th colour space (0-2) a swap chain tries for a request: the request, the other HDR space, SRGB.
+    constexpr RenderSwapChainColorSpace RenderSwapChainColorSpaceTry(RenderSwapChainColorSpace request, int attempt) {
+        if ((request == RenderSwapChainColorSpace::SRGB) || (attempt >= 2)) {
+            return RenderSwapChainColorSpace::SRGB;
+        }
+
+        if (attempt == 0) {
+            return request;
+        }
+
+        return (request == RenderSwapChainColorSpace::SCRGB) ? RenderSwapChainColorSpace::HDR10 : RenderSwapChainColorSpace::SCRGB;
+    }
 
     struct RenderSwapChainDesc {
         RenderWindow renderWindow = {};

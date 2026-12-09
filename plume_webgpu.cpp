@@ -79,6 +79,8 @@ namespace plume {
             return WGPUTextureFormat_RGBA32Uint;
         case RenderFormat::R32G32B32A32_SINT:
             return WGPUTextureFormat_RGBA32Sint;
+        case RenderFormat::R10G10B10A2_UNORM:
+            return WGPUTextureFormat_RGB10A2Unorm;
         case RenderFormat::R16G16B16A16_TYPELESS:
         case RenderFormat::R16G16B16A16_FLOAT:
             return WGPUTextureFormat_RGBA16Float;

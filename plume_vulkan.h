@@ -271,6 +271,7 @@ namespace plume {
         void setColorSpace(RenderSwapChainColorSpace colorSpace) override;
         RenderSwapChainColorSpace getColorSpace() const override { return colorSpace; }
         bool pickSurfaceFormat();
+        uint32_t getOfferedColorSpaces() const override;
         void getWindowSize(uint32_t &dstWidth, uint32_t &dstHeight) const;
         void releaseSwapChain();
         void releaseImageViews();

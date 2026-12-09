@@ -306,6 +306,8 @@ namespace plume {
                 return MTL::PixelFormatRGBA32Uint;
             case RenderFormat::R32G32B32_SINT:
                 return MTL::PixelFormatRGBA32Sint;
+            case RenderFormat::R10G10B10A2_UNORM:
+                return MTL::PixelFormatRGB10A2Unorm;
             case RenderFormat::R16G16B16A16_TYPELESS:
                 return MTL::PixelFormatRGBA16Float;
             case RenderFormat::R16G16B16A16_FLOAT:

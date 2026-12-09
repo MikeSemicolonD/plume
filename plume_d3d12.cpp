@@ -108,6 +108,8 @@ namespace plume {
             return DXGI_FORMAT_R32G32B32_SINT;
         case RenderFormat::R16G16B16A16_TYPELESS:
             return DXGI_FORMAT_R16G16B16A16_TYPELESS;
+        case RenderFormat::R10G10B10A2_UNORM:
+            return DXGI_FORMAT_R10G10B10A2_UNORM;
         case RenderFormat::R16G16B16A16_FLOAT:
             return DXGI_FORMAT_R16G16B16A16_FLOAT;
         case RenderFormat::R16G16B16A16_UNORM:
@@ -1356,9 +1358,7 @@ namespace plume {
         this->commandQueue = commandQueue;
         this->desc = desc;
         sdrFormat = desc.format;
-        if (desc.colorSpace == RenderSwapChainColorSpace::SCRGB) {
-            this->desc.format = RenderFormat::R16G16B16A16_FLOAT;
-        }
+        this->desc.format = RenderSwapChainColorSpaceFormat(desc.colorSpace, sdrFormat);
 
         // Store the native format representation.
         nativeFormat = toDXGI(this->desc.format);
@@ -1398,45 +1398,79 @@ namespace plume {
         d3d->SetMaximumFrameLatency(desc.maxFrameLatency);
         waitableObject = d3d->GetFrameLatencyWaitableObject();
 
-        applyColorSpace();
+        resizeForColorSpace(0);
         initTextures();
         setTextures();
     }
 
-    // Sets scRGB on the swap chain when asked for and supported, else turns it back into the SDR format. Called after creation and after every ResizeBuffers, which can reset it.
-    void D3D12SwapChain::applyColorSpace() {
-        if (desc.colorSpace != RenderSwapChainColorSpace::SCRGB) {
-            if (colorSpace != RenderSwapChainColorSpace::SRGB) {
-                d3d->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
-                colorSpace = RenderSwapChainColorSpace::SRGB;
+    static DXGI_COLOR_SPACE_TYPE toDXGIColorSpace(RenderSwapChainColorSpace colorSpace) {
+        switch (colorSpace) {
+        case RenderSwapChainColorSpace::SCRGB:
+            return DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709;
+        case RenderSwapChainColorSpace::HDR10:
+            return DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+        default:
+            return DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+        }
+    }
+
+    // Resizes the buffers to each colour space's format in RenderSwapChainColorSpaceTry order and keeps the first one the swap chain can present. The textures must be released.
+    bool D3D12SwapChain::resizeForColorSpace(UINT bufferCount) {
+        for (int attempt = 0; attempt < 3; attempt++) {
+            const RenderSwapChainColorSpace space = RenderSwapChainColorSpaceTry(desc.colorSpace, attempt);
+            const RenderFormat format = RenderSwapChainColorSpaceFormat(space, sdrFormat);
+            const HRESULT res = d3d->ResizeBuffers(bufferCount, 0, 0, toDXGI(format), swapChainFlags);
+            if (FAILED(res)) {
+                fprintf(stderr, "ResizeBuffers failed with error code 0x%lX.\n", res);
+                if (space == RenderSwapChainColorSpace::SRGB) {
+                    return false;
+                }
+
+                continue;
             }
 
-            return;
+            UINT support = 0;
+            const DXGI_COLOR_SPACE_TYPE dxgiSpace = toDXGIColorSpace(space);
+            const bool presentable = SUCCEEDED(d3d->CheckColorSpaceSupport(dxgiSpace, &support)) && (support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT);
+            if ((space != RenderSwapChainColorSpace::SRGB) && (!presentable || FAILED(d3d->SetColorSpace1(dxgiSpace)))) {
+                continue;
+            }
+
+            if (space == RenderSwapChainColorSpace::SRGB) {
+                d3d->SetColorSpace1(dxgiSpace);
+            }
+
+            if ((space != desc.colorSpace) && (desc.colorSpace != RenderSwapChainColorSpace::SRGB)) {
+                fprintf(stderr, "[plume] HDR colour space %d unavailable, using %d\n", int(desc.colorSpace), int(space));
+            }
+
+            colorSpace = space;
+            desc.format = format;
+            nativeFormat = toDXGI(format);
+            return true;
         }
 
-        UINT support = 0;
-        const DXGI_COLOR_SPACE_TYPE space = DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709;
-        if (SUCCEEDED(d3d->CheckColorSpaceSupport(space, &support)) && (support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT) && SUCCEEDED(d3d->SetColorSpace1(space))) {
-            colorSpace = RenderSwapChainColorSpace::SCRGB;
-            return;
-        }
-
-        fprintf(stderr, "[plume] HDR colour space unavailable, using SDR\n");
-        setColorSpace(RenderSwapChainColorSpace::SRGB);
-        d3d->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
-        colorSpace = RenderSwapChainColorSpace::SRGB;
-        d3d->ResizeBuffers(0, 0, 0, nativeFormat, swapChainFlags);
-        initTextures();
+        return false;
     }
 
     void D3D12SwapChain::setColorSpace(RenderSwapChainColorSpace colorSpace) {
         desc.colorSpace = colorSpace;
-        desc.format = (colorSpace == RenderSwapChainColorSpace::SCRGB) ? RenderFormat::R16G16B16A16_FLOAT : sdrFormat;
-        nativeFormat = toDXGI(desc.format);
     }
 
     RenderSwapChainColorSpace D3D12SwapChain::getColorSpace() const {
         return colorSpace;
+    }
+
+    uint32_t D3D12SwapChain::getOfferedColorSpaces() const {
+        uint32_t offered = 0;
+        for (const RenderSwapChainColorSpace space : { RenderSwapChainColorSpace::SCRGB, RenderSwapChainColorSpace::HDR10 }) {
+            UINT support = 0;
+            if (SUCCEEDED(d3d->CheckColorSpaceSupport(toDXGIColorSpace(space), &support)) && (support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT)) {
+                offered |= 1u << uint32_t(space);
+            }
+        }
+
+        return offered;
     }
 
     void D3D12SwapChain::initTextures() {
@@ -1496,10 +1530,8 @@ namespace plume {
             textures[i].d3d = nullptr;
         }
 
-        // A buffer count of 0 keeps the current one. The format is the one setColorSpace picked.
-        HRESULT res = d3d->ResizeBuffers(pendingTextureCount, 0, 0, nativeFormat, swapChainFlags);
-        if (FAILED(res)) {
-            fprintf(stderr, "ResizeBuffers failed with error code 0x%lX.\n", res);
+        // A buffer count of 0 keeps the current one.
+        if (!resizeForColorSpace(pendingTextureCount)) {
             return false;
         }
 
@@ -1509,7 +1541,6 @@ namespace plume {
         }
 
         initTextures();
-        applyColorSpace();
         setTextures();
         return true;
     }
