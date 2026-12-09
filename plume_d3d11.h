@@ -330,6 +330,7 @@ namespace plume {
         uint32_t nextTexture = 0;
         bool vsyncEnabled = true;
         UINT swapChainFlags = 0;
+        uint32_t pendingTextureCount = 0;
 
         D3D11SwapChain(D3D11Device *device, const RenderSwapChainDesc &desc);
         ~D3D11SwapChain() override;
@@ -347,6 +348,7 @@ namespace plume {
         RenderWindow getWindow() const override;
         bool isEmpty() const override;
         uint32_t getRefreshRate() const override;
+        void setTextureCount(uint32_t textureCount) override;
         void getWindowSize(uint32_t &dstWidth, uint32_t &dstHeight) const;
         void setTextures();
     };

@@ -106,6 +106,9 @@ namespace plume {
 
         // Moves the swap chain to a new native window (Android recreates its surface on resume). The next resize() rebuilds it.
         virtual bool setWindow(RenderWindow renderWindow) { (void)renderWindow; return false; }
+
+        // The buffer count the next resize() rebuilds with. Backends that can't change it keep their own.
+        virtual void setTextureCount(uint32_t textureCount) { (void)textureCount; }
     };
 
     struct RenderFramebuffer {

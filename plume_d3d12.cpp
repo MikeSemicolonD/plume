@@ -1394,6 +1394,11 @@ namespace plume {
         d3d->SetMaximumFrameLatency(desc.maxFrameLatency);
         waitableObject = d3d->GetFrameLatencyWaitableObject();
 
+        initTextures();
+        setTextures();
+    }
+
+    void D3D12SwapChain::initTextures() {
         textures.resize(desc.textureCount);
 
         for (uint32_t i = 0; i < desc.textureCount; i++) {
@@ -1405,8 +1410,6 @@ namespace plume {
             textures[i].desc.arraySize = 1;
             textures[i].desc.flags = RenderTextureFlag::RENDER_TARGET;
         }
-
-        setTextures();
     }
 
     D3D12SwapChain::~D3D12SwapChain() {
@@ -1452,14 +1455,25 @@ namespace plume {
             textures[i].d3d = nullptr;
         }
 
-        HRESULT res = d3d->ResizeBuffers(0, 0, 0, DXGI_FORMAT_UNKNOWN, swapChainFlags);
+        // A buffer count of 0 keeps the current one.
+        HRESULT res = d3d->ResizeBuffers(pendingTextureCount, 0, 0, DXGI_FORMAT_UNKNOWN, swapChainFlags);
         if (FAILED(res)) {
             fprintf(stderr, "ResizeBuffers failed with error code 0x%lX.\n", res);
             return false;
         }
 
+        if (pendingTextureCount != 0) {
+            desc.textureCount = pendingTextureCount;
+            pendingTextureCount = 0;
+            initTextures();
+        }
+
         setTextures();
         return true;
+    }
+
+    void D3D12SwapChain::setTextureCount(uint32_t textureCount) {
+        pendingTextureCount = (textureCount == desc.textureCount) ? 0 : textureCount;
     }
 
     bool D3D12SwapChain::needsResize() const {

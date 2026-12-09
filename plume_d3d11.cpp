@@ -2011,7 +2011,9 @@ namespace plume {
 
         device->immediateContext->ClearState();
         device->immediateContext->Flush();
-        HRESULT res = d3d->ResizeBuffers(0, 0, 0, DXGI_FORMAT_UNKNOWN, swapChainFlags);
+        // A buffer count of 0 keeps the current one. Every texture index aliases buffer 0, so the index count stays.
+        HRESULT res = d3d->ResizeBuffers(pendingTextureCount, 0, 0, DXGI_FORMAT_UNKNOWN, swapChainFlags);
+        pendingTextureCount = 0;
         if (FAILED(res)) {
             // Keep presenting at the old size rather than leaving the textures empty.
             fprintf(stderr, "[plume-d3d11] ResizeBuffers failed with error code 0x%lX.\n", res);
@@ -2031,6 +2033,10 @@ namespace plume {
         uint32_t windowWidth, windowHeight;
         getWindowSize(windowWidth, windowHeight);
         return (d3d == nullptr) || (windowWidth != width) || (windowHeight != height);
+    }
+
+    void D3D11SwapChain::setTextureCount(uint32_t textureCount) {
+        pendingTextureCount = std::max(textureCount, 2U);
     }
 
     void D3D11SwapChain::setVsyncEnabled(bool vsyncEnabled) {

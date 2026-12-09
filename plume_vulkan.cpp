@@ -2437,7 +2437,9 @@ namespace plume {
 
         createInfo.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
         createInfo.surface = surface;
-        createInfo.minImageCount = desc.textureCount;
+        // A maxImageCount of 0 means no limit.
+        const uint32_t maxImageCount = (surfaceCapabilities.maxImageCount == 0) ? UINT32_MAX : std::max(surfaceCapabilities.minImageCount, surfaceCapabilities.maxImageCount);
+        createInfo.minImageCount = std::clamp(desc.textureCount, surfaceCapabilities.minImageCount, maxImageCount);
         createInfo.imageFormat = pickedSurfaceFormat.format;
         createInfo.imageColorSpace = pickedSurfaceFormat.colorSpace;
         createInfo.imageExtent.width = width;
@@ -2469,7 +2471,7 @@ namespace plume {
 
         uint32_t retrievedImageCount = 0;
         vkGetSwapchainImagesKHR(commandQueue->device->vk, vk, &retrievedImageCount, nullptr);
-        if (retrievedImageCount < desc.textureCount) {
+        if (retrievedImageCount < createInfo.minImageCount) {
             releaseSwapChain();
             fprintf(stderr, "Image count differs from the texture count.\n");
             return false;
@@ -2507,6 +2509,10 @@ namespace plume {
         }
 
         return true;
+    }
+
+    void VulkanSwapChain::setTextureCount(uint32_t textureCount) {
+        desc.textureCount = textureCount;
     }
 
     bool VulkanSwapChain::needsResize() const {
