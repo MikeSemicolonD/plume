@@ -73,6 +73,8 @@ namespace plume {
     };
 
     static const std::unordered_set<std::string> OptionalInstanceExtensions = {
+        // Lists HDR surface formats such as scRGB.
+        VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME,
 #   if defined(__APPLE__)
         // Tells the system Vulkan loader to enumerate portability drivers, if supported.
         VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME,
@@ -2276,6 +2278,22 @@ namespace plume {
         immediatePresentModeSupported = std::find(presentModes.begin(), presentModes.end(), VK_PRESENT_MODE_IMMEDIATE_KHR) != presentModes.end();
         mailboxPresentModeSupported = std::find(presentModes.begin(), presentModes.end(), VK_PRESENT_MODE_MAILBOX_KHR) != presentModes.end();
 
+        // scRGB when asked for and listed: R16G16B16A16_SFLOAT in the extended linear sRGB colour space. Otherwise the requested SDR format.
+        if (desc.colorSpace == RenderSwapChainColorSpace::SCRGB) {
+            for (uint32_t i = 0; i < surfaceFormatCount; i++) {
+                if ((surfaceFormats[i].format == VK_FORMAT_R16G16B16A16_SFLOAT) && (surfaceFormats[i].colorSpace == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT)) {
+                    pickedSurfaceFormat = surfaceFormats[i];
+                    this->desc.format = RenderFormat::R16G16B16A16_FLOAT;
+                    colorSpace = RenderSwapChainColorSpace::SCRGB;
+                    break;
+                }
+            }
+
+            if (colorSpace != RenderSwapChainColorSpace::SCRGB) {
+                fprintf(stderr, "[plume] HDR colour space unavailable, using SDR\n");
+            }
+        }
+
         // Check if the format we requested is part of the supported surface formats.
         std::vector<VkSurfaceFormatKHR> compatibleSurfaceFormats;
         VkFormat requestedFormat = toVk(desc.format);
@@ -2293,7 +2311,7 @@ namespace plume {
 
         // Pick the preferred color space, if not available, pick whatever first shows up on the list.
         for (const VkSurfaceFormatKHR &surfaceFormat : compatibleSurfaceFormats) {
-            if (surfaceFormat.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+            if ((pickedSurfaceFormat.format == VK_FORMAT_UNDEFINED) && (surfaceFormat.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)) {
                 pickedSurfaceFormat = surfaceFormat;
                 break;
             }

@@ -1355,9 +1355,13 @@ namespace plume {
 
         this->commandQueue = commandQueue;
         this->desc = desc;
-        
+        sdrFormat = desc.format;
+        if (desc.colorSpace == RenderSwapChainColorSpace::SCRGB) {
+            this->desc.format = RenderFormat::R16G16B16A16_FLOAT;
+        }
+
         // Store the native format representation.
-        nativeFormat = toDXGI(desc.format);
+        nativeFormat = toDXGI(this->desc.format);
 
         getWindowSize(width, height);
 
@@ -1394,8 +1398,35 @@ namespace plume {
         d3d->SetMaximumFrameLatency(desc.maxFrameLatency);
         waitableObject = d3d->GetFrameLatencyWaitableObject();
 
+        applyColorSpace();
         initTextures();
         setTextures();
+    }
+
+    // Sets scRGB on the swap chain when asked for and supported, else turns it back into the SDR format. Called after creation and after every ResizeBuffers, which can reset it.
+    void D3D12SwapChain::applyColorSpace() {
+        if (desc.colorSpace != RenderSwapChainColorSpace::SCRGB) {
+            return;
+        }
+
+        UINT support = 0;
+        const DXGI_COLOR_SPACE_TYPE space = DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709;
+        if (SUCCEEDED(d3d->CheckColorSpaceSupport(space, &support)) && (support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT) && SUCCEEDED(d3d->SetColorSpace1(space))) {
+            colorSpace = RenderSwapChainColorSpace::SCRGB;
+            return;
+        }
+
+        fprintf(stderr, "[plume] HDR colour space unavailable, using SDR\n");
+        desc.colorSpace = RenderSwapChainColorSpace::SRGB;
+        desc.format = sdrFormat;
+        nativeFormat = toDXGI(sdrFormat);
+        colorSpace = RenderSwapChainColorSpace::SRGB;
+        d3d->ResizeBuffers(0, 0, 0, nativeFormat, swapChainFlags);
+        initTextures();
+    }
+
+    RenderSwapChainColorSpace D3D12SwapChain::getColorSpace() const {
+        return colorSpace;
     }
 
     void D3D12SwapChain::initTextures() {
@@ -1468,6 +1499,7 @@ namespace plume {
             initTextures();
         }
 
+        applyColorSpace();
         setTextures();
         return true;
     }

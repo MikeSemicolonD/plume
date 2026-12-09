@@ -112,6 +112,8 @@ namespace plume {
         bool vsyncEnabled = true;
         UINT swapChainFlags = 0;
         uint32_t pendingTextureCount = 0;
+        RenderFormat sdrFormat = RenderFormat::UNKNOWN;
+        RenderSwapChainColorSpace colorSpace = RenderSwapChainColorSpace::SRGB;
 
         D3D12SwapChain(D3D12CommandQueue *commandQueue, const RenderSwapChainDesc &desc);
         ~D3D12SwapChain() override;
@@ -130,6 +132,8 @@ namespace plume {
         bool isEmpty() const override;
         uint32_t getRefreshRate() const override;
         void setTextureCount(uint32_t textureCount) override;
+        RenderSwapChainColorSpace getColorSpace() const override;
+        void applyColorSpace();
         void getWindowSize(uint32_t &dstWidth, uint32_t &dstHeight) const;
         void initTextures();
         void setTextures();

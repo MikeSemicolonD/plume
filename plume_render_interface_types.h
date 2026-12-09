@@ -1139,10 +1139,17 @@ namespace plume {
         bool allowOnlyBuffers = false;
     };
 
+    // SCRGB: linear R16G16B16A16_FLOAT with Rec.709 primaries, 1.0 = 80 nits. The swap chain falls back to SRGB and its format when the display path refuses it.
+    enum class RenderSwapChainColorSpace {
+        SRGB,
+        SCRGB
+    };
+
     struct RenderSwapChainDesc {
         RenderWindow renderWindow = {};
         RenderFormat format = RenderFormat::UNKNOWN;
         uint32_t textureCount = 0;
+        RenderSwapChainColorSpace colorSpace = RenderSwapChainColorSpace::SRGB;
 
         // The capability for presentWait must be supported by the RenderDevice.
         bool enablePresentWait = false;
