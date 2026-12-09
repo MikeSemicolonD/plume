@@ -241,6 +241,7 @@ namespace plume {
         VkSwapchainCreateInfoKHR createInfo = {};
         VkSurfaceFormatKHR pickedSurfaceFormat = {};
         RenderSwapChainColorSpace colorSpace = RenderSwapChainColorSpace::SRGB;
+        RenderFormat sdrFormat = RenderFormat::UNKNOWN;
         VkPresentModeKHR createdPresentMode = VK_PRESENT_MODE_FIFO_KHR;
         VkPresentModeKHR requiredPresentMode = VK_PRESENT_MODE_FIFO_KHR;
         VkCompositeAlphaFlagBitsKHR pickedAlphaFlag = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
@@ -267,7 +268,9 @@ namespace plume {
         uint32_t getRefreshRate() const override;
         bool setWindow(RenderWindow renderWindow) override;
         void setTextureCount(uint32_t textureCount) override;
+        void setColorSpace(RenderSwapChainColorSpace colorSpace) override;
         RenderSwapChainColorSpace getColorSpace() const override { return colorSpace; }
+        bool pickSurfaceFormat();
         void getWindowSize(uint32_t &dstWidth, uint32_t &dstHeight) const;
         void releaseSwapChain();
         void releaseImageViews();

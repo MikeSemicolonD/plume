@@ -351,6 +351,7 @@ namespace plume {
         bool isEmpty() const override;
         uint32_t getRefreshRate() const override;
         void setTextureCount(uint32_t textureCount) override;
+        void setColorSpace(RenderSwapChainColorSpace colorSpace) override;
         RenderSwapChainColorSpace getColorSpace() const override;
         void applyColorSpace();
         void getWindowSize(uint32_t &dstWidth, uint32_t &dstHeight) const;

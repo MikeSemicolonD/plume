@@ -110,6 +110,9 @@ namespace plume {
         // The buffer count the next resize() rebuilds with. Backends that can't change it keep their own.
         virtual void setTextureCount(uint32_t textureCount) { (void)textureCount; }
 
+        // The colour space the next resize() rebuilds with. Backends without SCRGB keep SRGB.
+        virtual void setColorSpace(RenderSwapChainColorSpace colorSpace) { (void)colorSpace; }
+
         // The colour space the swap chain got: SRGB (with the desc's format) when an SCRGB request fell back.
         virtual RenderSwapChainColorSpace getColorSpace() const { return RenderSwapChainColorSpace::SRGB; }
     };

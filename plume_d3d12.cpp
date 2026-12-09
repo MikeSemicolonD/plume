@@ -1406,6 +1406,11 @@ namespace plume {
     // Sets scRGB on the swap chain when asked for and supported, else turns it back into the SDR format. Called after creation and after every ResizeBuffers, which can reset it.
     void D3D12SwapChain::applyColorSpace() {
         if (desc.colorSpace != RenderSwapChainColorSpace::SCRGB) {
+            if (colorSpace != RenderSwapChainColorSpace::SRGB) {
+                d3d->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
+                colorSpace = RenderSwapChainColorSpace::SRGB;
+            }
+
             return;
         }
 
@@ -1417,12 +1422,17 @@ namespace plume {
         }
 
         fprintf(stderr, "[plume] HDR colour space unavailable, using SDR\n");
-        desc.colorSpace = RenderSwapChainColorSpace::SRGB;
-        desc.format = sdrFormat;
-        nativeFormat = toDXGI(sdrFormat);
+        setColorSpace(RenderSwapChainColorSpace::SRGB);
+        d3d->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
         colorSpace = RenderSwapChainColorSpace::SRGB;
         d3d->ResizeBuffers(0, 0, 0, nativeFormat, swapChainFlags);
         initTextures();
+    }
+
+    void D3D12SwapChain::setColorSpace(RenderSwapChainColorSpace colorSpace) {
+        desc.colorSpace = colorSpace;
+        desc.format = (colorSpace == RenderSwapChainColorSpace::SCRGB) ? RenderFormat::R16G16B16A16_FLOAT : sdrFormat;
+        nativeFormat = toDXGI(desc.format);
     }
 
     RenderSwapChainColorSpace D3D12SwapChain::getColorSpace() const {
@@ -1486,8 +1496,8 @@ namespace plume {
             textures[i].d3d = nullptr;
         }
 
-        // A buffer count of 0 keeps the current one.
-        HRESULT res = d3d->ResizeBuffers(pendingTextureCount, 0, 0, DXGI_FORMAT_UNKNOWN, swapChainFlags);
+        // A buffer count of 0 keeps the current one. The format is the one setColorSpace picked.
+        HRESULT res = d3d->ResizeBuffers(pendingTextureCount, 0, 0, nativeFormat, swapChainFlags);
         if (FAILED(res)) {
             fprintf(stderr, "ResizeBuffers failed with error code 0x%lX.\n", res);
             return false;
@@ -1496,9 +1506,9 @@ namespace plume {
         if (pendingTextureCount != 0) {
             desc.textureCount = pendingTextureCount;
             pendingTextureCount = 0;
-            initTextures();
         }
 
+        initTextures();
         applyColorSpace();
         setTextures();
         return true;

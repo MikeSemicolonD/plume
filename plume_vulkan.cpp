@@ -2264,12 +2264,6 @@ namespace plume {
         // Clamp the requested buffer count between the bounds of the surface capabilities.
         this->desc.textureCount = std::clamp(desc.textureCount, surfaceCapabilities.minImageCount, surfaceCapabilities.maxImageCount);
 
-        uint32_t surfaceFormatCount = 0;
-        vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, surface, &surfaceFormatCount, nullptr);
-
-        std::vector<VkSurfaceFormatKHR> surfaceFormats(surfaceFormatCount);
-        vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, surface, &surfaceFormatCount, surfaceFormats.data());
-
         uint32_t presentModeCount = 0;
         vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, surface, &presentModeCount, nullptr);
 
@@ -2278,47 +2272,9 @@ namespace plume {
         immediatePresentModeSupported = std::find(presentModes.begin(), presentModes.end(), VK_PRESENT_MODE_IMMEDIATE_KHR) != presentModes.end();
         mailboxPresentModeSupported = std::find(presentModes.begin(), presentModes.end(), VK_PRESENT_MODE_MAILBOX_KHR) != presentModes.end();
 
-        // scRGB when asked for and listed: R16G16B16A16_SFLOAT in the extended linear sRGB colour space. Otherwise the requested SDR format.
-        if (desc.colorSpace == RenderSwapChainColorSpace::SCRGB) {
-            for (uint32_t i = 0; i < surfaceFormatCount; i++) {
-                if ((surfaceFormats[i].format == VK_FORMAT_R16G16B16A16_SFLOAT) && (surfaceFormats[i].colorSpace == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT)) {
-                    pickedSurfaceFormat = surfaceFormats[i];
-                    this->desc.format = RenderFormat::R16G16B16A16_FLOAT;
-                    colorSpace = RenderSwapChainColorSpace::SCRGB;
-                    break;
-                }
-            }
-
-            if (colorSpace != RenderSwapChainColorSpace::SCRGB) {
-                fprintf(stderr, "[plume] HDR colour space unavailable, using SDR\n");
-            }
-        }
-
-        // Check if the format we requested is part of the supported surface formats.
-        std::vector<VkSurfaceFormatKHR> compatibleSurfaceFormats;
-        VkFormat requestedFormat = toVk(desc.format);
-        for (uint32_t i = 0; i < surfaceFormatCount; i++) {
-            if (surfaceFormats[i].format == requestedFormat) {
-                compatibleSurfaceFormats.emplace_back(surfaceFormats[i]);
-                break;
-            }
-        }
-
-        if (compatibleSurfaceFormats.empty()) {
-            fprintf(stderr, "No compatible surface formats were found.\n");
+        sdrFormat = desc.format;
+        if (!pickSurfaceFormat()) {
             return;
-        }
-
-        // Pick the preferred color space, if not available, pick whatever first shows up on the list.
-        for (const VkSurfaceFormatKHR &surfaceFormat : compatibleSurfaceFormats) {
-            if ((pickedSurfaceFormat.format == VK_FORMAT_UNDEFINED) && (surfaceFormat.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)) {
-                pickedSurfaceFormat = surfaceFormat;
-                break;
-            }
-        }
-
-        if (pickedSurfaceFormat.format == VK_FORMAT_UNDEFINED) {
-            pickedSurfaceFormat = compatibleSurfaceFormats[0];
         }
 
         // Sets the required presentation mode.
@@ -2531,6 +2487,57 @@ namespace plume {
 
     void VulkanSwapChain::setTextureCount(uint32_t textureCount) {
         desc.textureCount = textureCount;
+    }
+
+    void VulkanSwapChain::setColorSpace(RenderSwapChainColorSpace colorSpace) {
+        desc.colorSpace = colorSpace;
+        pickSurfaceFormat();
+    }
+
+    // scRGB when asked for and listed: R16G16B16A16_SFLOAT in the extended linear sRGB colour space. Otherwise the SDR format, preferring the sRGB colour space.
+    bool VulkanSwapChain::pickSurfaceFormat() {
+        VkPhysicalDevice physicalDevice = commandQueue->device->physicalDevice;
+        uint32_t surfaceFormatCount = 0;
+        vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, surface, &surfaceFormatCount, nullptr);
+
+        std::vector<VkSurfaceFormatKHR> surfaceFormats(surfaceFormatCount);
+        vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, surface, &surfaceFormatCount, surfaceFormats.data());
+
+        if (desc.colorSpace == RenderSwapChainColorSpace::SCRGB) {
+            for (const VkSurfaceFormatKHR &surfaceFormat : surfaceFormats) {
+                if ((surfaceFormat.format == VK_FORMAT_R16G16B16A16_SFLOAT) && (surfaceFormat.colorSpace == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT)) {
+                    pickedSurfaceFormat = surfaceFormat;
+                    desc.format = RenderFormat::R16G16B16A16_FLOAT;
+                    colorSpace = RenderSwapChainColorSpace::SCRGB;
+                    return true;
+                }
+            }
+
+            fprintf(stderr, "[plume] HDR colour space unavailable, using SDR\n");
+            desc.colorSpace = RenderSwapChainColorSpace::SRGB;
+        }
+
+        const VkFormat requestedFormat = toVk(sdrFormat);
+        VkSurfaceFormatKHR picked = {};
+        for (const VkSurfaceFormatKHR &surfaceFormat : surfaceFormats) {
+            if (surfaceFormat.format != requestedFormat) {
+                continue;
+            }
+
+            if ((picked.format == VK_FORMAT_UNDEFINED) || (surfaceFormat.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)) {
+                picked = surfaceFormat;
+            }
+        }
+
+        if (picked.format == VK_FORMAT_UNDEFINED) {
+            fprintf(stderr, "No compatible surface formats were found.\n");
+            return false;
+        }
+
+        pickedSurfaceFormat = picked;
+        desc.format = sdrFormat;
+        colorSpace = RenderSwapChainColorSpace::SRGB;
+        return true;
     }
 
     bool VulkanSwapChain::needsResize() const {
