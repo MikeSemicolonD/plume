@@ -4492,4 +4492,20 @@ namespace plume {
         std::unique_ptr<D3D12Interface> createdInterface = std::make_unique<D3D12Interface>();
         return createdInterface->isValid() ? std::move(createdInterface) : nullptr;
     }
+
+    // Asks Windows to page out everything else before these buffers.
+    void D3D12PinResident(RenderDevice *device, RenderBuffer **buffers, uint32_t count) {
+        std::vector<ID3D12Pageable *> pageables;
+        std::vector<D3D12_RESIDENCY_PRIORITY> priorities(count, D3D12_RESIDENCY_PRIORITY_MAXIMUM);
+        for (uint32_t i = 0; i < count; i++) {
+            pageables.push_back(static_cast<D3D12Buffer *>(buffers[i])->d3d);
+        }
+
+        ID3D12Device1 *device1 = nullptr;
+        ID3D12Device8 *d3d = static_cast<D3D12Device *>(device)->d3d;
+        if ((count > 0) && SUCCEEDED(d3d->QueryInterface(IID_PPV_ARGS(&device1)))) {
+            device1->SetResidencyPriority(count, pageables.data(), priorities.data());
+            device1->Release();
+        }
+    }
 };
