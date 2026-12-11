@@ -285,6 +285,9 @@ namespace plume {
         D3D12Pool *pool = nullptr;
         RenderBufferDesc desc;
 
+        // Map fails once the device is removed: callers write here instead of through null until the renderer is rebuilt.
+        std::vector<uint8_t> lostScratch;
+
         D3D12Buffer() = default;
         D3D12Buffer(D3D12Device *device, D3D12Pool *pool, const RenderBufferDesc &desc);
         ~D3D12Buffer() override;
@@ -486,6 +489,7 @@ namespace plume {
         RenderSampleCounts getSampleCountsSupported(RenderFormat format) const override;
         void release();
         bool isValid() const;
+        bool isLost() const override;
         bool beginCapture() override;
         bool endCapture() override;
     };

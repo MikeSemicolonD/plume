@@ -2807,6 +2807,21 @@ namespace plume {
         assert(commandLists != nullptr);
         assert(commandListCount > 0);
 
+        // ROGUESQ_TEST_DEVICE_LOST_AT_SUBMIT=<n>: remove the device on the n-th submit (once per process) to exercise recovery.
+        static const long long s_testLostAt = []() {
+            const char *v = std::getenv("ROGUESQ_TEST_DEVICE_LOST_AT_SUBMIT");
+            return (v != nullptr) ? std::atoll(v) : 0LL;
+        }();
+        static std::atomic<long long> s_submitCount{ 0 };
+        if ((s_testLostAt > 0) && (s_submitCount.fetch_add(1) + 1 == s_testLostAt)) {
+            ID3D12Device5 *device5 = nullptr;
+            if (SUCCEEDED(device->d3d->QueryInterface(IID_PPV_ARGS(&device5)))) {
+                fprintf(stderr, "[plume] ROGUESQ_TEST_DEVICE_LOST_AT_SUBMIT: removing the D3D12 device\n");
+                device5->RemoveDevice();
+                device5->Release();
+            }
+        }
+
         for (uint32_t i = 0; i < waitSemaphoreCount; i++) {
             D3D12CommandSemaphore *interfaceSemaphore = static_cast<D3D12CommandSemaphore *>(waitSemaphores[i]);
             d3d->Wait(interfaceSemaphore->d3d, interfaceSemaphore->semaphoreValue);
@@ -2913,8 +2928,18 @@ namespace plume {
         }
 
         void *outputData = nullptr;
-        d3d->Map(subresource, (readRange != nullptr) ? &range : nullptr, &outputData);
-        return outputData;
+        const HRESULT res = d3d->Map(subresource, (readRange != nullptr) ? &range : nullptr, &outputData);
+        if (SUCCEEDED(res) && (outputData != nullptr)) {
+            return outputData;
+        }
+
+        static std::atomic<bool> s_logged{ false };
+        if (!s_logged.exchange(true)) {
+            fprintf(stderr, "[plume] D3D12 Map failed (0x%08lX, device removed reason 0x%08lX); writes go to scratch until the renderer is rebuilt\n", (unsigned long)res, (unsigned long)device->d3d->GetDeviceRemovedReason());
+        }
+
+        lostScratch.resize(desc.size);
+        return lostScratch.data();
     }
 
     void D3D12Buffer::unmap(uint32_t subresource, const RenderRange *writtenRange) {
@@ -4367,6 +4392,10 @@ namespace plume {
 
     bool D3D12Device::isValid() const {
         return d3d != nullptr;
+    }
+
+    bool D3D12Device::isLost() const {
+        return (d3d != nullptr) && (d3d->GetDeviceRemovedReason() != S_OK);
     }
 
     bool D3D12Device::beginCapture() {
