@@ -2356,6 +2356,7 @@ namespace plume {
         capabilities.computeShaders = (featureLevel >= D3D_FEATURE_LEVEL_11_0);
         capabilities.geometryShader = true;
         capabilities.samplerMirrorClampToEdge = true;
+        capabilities.textureCompressionBC = (featureLevel >= D3D_FEATURE_LEVEL_11_0);
         capabilities.maxTextureSize = D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
         context.device = this;
         context.ctx = immediateContext.Get();

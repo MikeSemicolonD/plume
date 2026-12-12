@@ -1831,6 +1831,9 @@ namespace plume {
         // Samplers.
         bool samplerMirrorClampToEdge = false;
 
+        // Block compressed (BC1 to BC7) sampled textures.
+        bool textureCompressionBC = false;
+
         // Present.
         bool presentWait = false;
         bool displayTiming = false;

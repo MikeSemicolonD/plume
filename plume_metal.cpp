@@ -3885,6 +3885,7 @@ namespace plume {
         capabilities.gpuUploadHeap = capabilities.uma;
         capabilities.queryPools = timestampCounterSet != nullptr;
         capabilities.samplerMirrorClampToEdge = true;
+        capabilities.textureCompressionBC = mtl->supportsBCTextureCompression();
 
 #if PLUME_IOS
         capabilities.descriptorIndexing = mtl->supportsFamily(MTL::GPUFamilyApple3);
