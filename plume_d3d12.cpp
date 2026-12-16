@@ -785,6 +785,11 @@ namespace plume {
     }
 
     static void setObjectName(ID3D12Object *object, const std::string &name) {
+        // ROGUESQ: null when creation failed on a lost device.
+        if (object == nullptr) {
+            return;
+        }
+
         const std::wstring wideCharName = Utf8ToUtf16(name);
         object->SetName(wideCharName.c_str());
     }
@@ -1525,9 +1530,12 @@ namespace plume {
             return false;
         }
 
+        // ROGUESQ: already null when an earlier resize failed on a lost device.
         for (uint32_t i = 0; i < desc.textureCount; i++) {
-            textures[i].d3d->Release();
-            textures[i].d3d = nullptr;
+            if (textures[i].d3d != nullptr) {
+                textures[i].d3d->Release();
+                textures[i].d3d = nullptr;
+            }
         }
 
         // A buffer count of 0 keeps the current one.
@@ -2928,7 +2936,7 @@ namespace plume {
         }
 
         void *outputData = nullptr;
-        const HRESULT res = d3d->Map(subresource, (readRange != nullptr) ? &range : nullptr, &outputData);
+        const HRESULT res = (d3d != nullptr) ? d3d->Map(subresource, (readRange != nullptr) ? &range : nullptr, &outputData) : DXGI_ERROR_DEVICE_REMOVED;
         if (SUCCEEDED(res) && (outputData != nullptr)) {
             return outputData;
         }
@@ -2947,6 +2955,10 @@ namespace plume {
         if (writtenRange != nullptr) {
             range.Begin = writtenRange->begin;
             range.End = writtenRange->end;
+        }
+
+        if (d3d == nullptr) {
+            return;
         }
 
         d3d->Unmap(subresource, (writtenRange != nullptr) ? &range : nullptr);
