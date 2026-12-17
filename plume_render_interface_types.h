@@ -1834,6 +1834,9 @@ namespace plume {
         // Block compressed (BC1 to BC7) sampled textures.
         bool textureCompressionBC = false;
 
+        // Blend factors from a second pixel shader output (SRC1). Missing on every Mali GPU.
+        bool dualSrcBlend = true;
+
         // Present.
         bool presentWait = false;
         bool displayTiming = false;
