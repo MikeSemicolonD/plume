@@ -2855,7 +2855,21 @@ namespace plume {
         if (signalFence != nullptr) {
             D3D12CommandFence *interfaceFence = static_cast<D3D12CommandFence *>(signalFence);
             d3d->Signal(interfaceFence->d3d, interfaceFence->fenceValue);
-            interfaceFence->d3d->SetEventOnCompletion(interfaceFence->fenceValue, interfaceFence->fenceEvent);
+
+            // ROGUESQ_TEST_LOST_SIGNAL_AT_SUBMIT=<n>: the n-th fenced submit never sets its event (once per process), to test that the wait still ends.
+            static const long long s_testLostSignalAt = []() {
+                const char *v = std::getenv("ROGUESQ_TEST_LOST_SIGNAL_AT_SUBMIT");
+                return (v != nullptr) ? std::atoll(v) : 0LL;
+            }();
+            static std::atomic<long long> s_fencedCount{ 0 };
+            const bool dropSignal = (s_testLostSignalAt > 0) && (s_fencedCount.fetch_add(1) + 1 == s_testLostSignalAt);
+            if (dropSignal) {
+                fprintf(stderr, "[plume] ROGUESQ_TEST_LOST_SIGNAL_AT_SUBMIT: dropping a fence's event\n");
+            }
+            else {
+                interfaceFence->d3d->SetEventOnCompletion(interfaceFence->fenceValue, interfaceFence->fenceEvent);
+            }
+
             interfaceFence->fenceValue++;
         }
     }
@@ -2864,7 +2878,16 @@ namespace plume {
         assert(fence != nullptr);
 
         D3D12CommandFence *interfaceFence = static_cast<D3D12CommandFence *>(fence);
-        WaitForSingleObjectEx(interfaceFence->fenceEvent, INFINITE, FALSE);
+
+        // The fence's own value decides, not the event: a frozen game was found waiting on a value the GPU had already reached. An event left set by an
+        // earlier submit only repeats the check, and a removed device reports the highest value.
+        const UINT64 target = interfaceFence->fenceValue - 1;
+        while (interfaceFence->d3d->GetCompletedValue() < target) {
+            const DWORD res = WaitForSingleObjectEx(interfaceFence->fenceEvent, 250, FALSE);
+            if ((res != WAIT_OBJECT_0) && (interfaceFence->d3d->GetCompletedValue() >= target)) {
+                fprintf(stderr, "[plume] a finished submit's event never arrived; carrying on\n");
+            }
+        }
     }
 
     // D3D12Buffer
